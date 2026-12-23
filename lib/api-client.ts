@@ -155,7 +155,8 @@ export interface SubscriptionStatusResponse {
   storage_quota_bytes: number;
   storage_used_bytes: number;
   max_devices: number;
-  stripe_customer_id: string | null;
+  /** Older APIs returned only the storage plan. No Stripe ID is needed here. */
+  can_manage_billing?: boolean;
 }
 
 export interface InvoiceSummary {

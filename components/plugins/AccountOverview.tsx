@@ -15,7 +15,7 @@ import MyPlugins from './MyPlugins';
 import { useEntitlements } from './useEntitlements';
 
 const ACCOUNT_LINKS = [
-  { href: '/account/subscription', title: 'Subscription', body: 'Your Cadencea Vault plan, billing and invoices.' },
+  { href: '/account/subscription', title: 'Subscriptions and billing', body: 'Manage storage, All Plugins and invoices.' },
   { href: '/account/cloud-storage', title: 'Cloud storage', body: 'Where to see and manage your cloud space.' },
   { href: '/account/settings', title: 'Account settings', body: 'Profile, email, password, data export and deletion.' },
 ];
@@ -87,7 +87,8 @@ export default function AccountOverview({ vaultChannel, storeOpen }: { vaultChan
           </div>
           {purchased && (
             <p role="status" className="mb-5 rounded-md border border-line bg-elevated px-4 py-3 text-sm text-ink">
-              Thanks for your purchase. Your plugins appear here in a moment; install them in Cadencea Vault ▸ Plugins.
+              Check your licenses below. A new purchase may take a few minutes to appear.
+              If it’s missing, check your receipt or contact support before buying again.
             </p>
           )}
           <MyPlugins entitlements={entitlements} vaultChannel={vaultChannel} storeOpen={storeOpen} />

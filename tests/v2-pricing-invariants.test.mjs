@@ -15,7 +15,7 @@ test('checkout code, plan names and prices are unchanged', async () => {
     'p.id.toLowerCase() === plan.name.toLowerCase()',
     "'/billing/plans'",
     'subscriptionCheckout(api, priceId)',
-    'window.location.href = res.url;',
+    'billing.navigate(plan.name, () => subscriptionCheckout(api, priceId))',
     "name: 'Free'",
     "name: 'Basic'",
     "name: 'Standard'",
@@ -35,6 +35,8 @@ test('checkout code, plan names and prices are unchanged', async () => {
   // The checkout call itself lives in lib/subscription-checkout.mjs (main #1).
   const checkout = await read('lib/subscription-checkout.mjs')
   assert.ok(checkout.includes("'/billing/create-checkout-session'"), 'subscription-checkout lost the checkout endpoint')
+  const navigation = await read('lib/useBillingNavigation.ts')
+  assert.ok(navigation.includes('window.location.href = res.url;'))
 })
 
 test('no highlighted plan: free uses the outline button, paid plans the primary one', async () => {

@@ -1,15 +1,18 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import Faq from '@/components/ui/Faq';
 import { useStoreOpen } from '@/components/plugins/StoreOpenContext';
 import { startAllPluginsCheckout } from '@/lib/plugins/checkout';
-import { subscriptionCheckout } from '@/lib/subscription-checkout.mjs';
+import { allPluginsSubscription } from '@/lib/billing';
+import { useBillingNavigation } from '@/lib/useBillingNavigation';
+import { useEntitlements } from '@/components/plugins/useEntitlements';
+import { activePaidPlan, subscriptionCheckout } from '@/lib/subscription-checkout.mjs';
 import {
   api,
-  ApiError,
+  type PortalSessionResponse,
   type BillingPlansResponse,
   type SubscriptionStatusResponse,
 } from '@/lib/api-client';
@@ -116,18 +119,6 @@ const pricingFaq = [
 
 const SWITCH_PLAN_HREF = 'mailto:support@cadencea.app?subject=Switch%20my%20Cadencea%20plan';
 
-/**
- * The paid plan a signed-in user is still billed for, or null. Display only:
- * the click path goes through subscriptionCheckout, which rechecks the status,
- * sends subscribers (and API 409s) to the billing portal and never falls back
- * to a purchase when the lookup fails.
- */
-function activePaidPlan(status: SubscriptionStatusResponse): string | null {
-  const plan = status.plan?.toLowerCase();
-  if (!plan || plan === 'free') return null;
-  return /^(canceled|incomplete_expired)/.test(status.status ?? '') ? null : plan;
-}
-
 export default function PricingPage() {
   const storeOpen = useStoreOpen();
   const router = useRouter();
@@ -135,22 +126,23 @@ export default function PricingPage() {
   const [isYearly, setIsYearly] = useState(false);
   const [backendPlans, setBackendPlans] =
     useState<BillingPlansResponse | null>(null);
-  const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
+  const billing = useBillingNavigation(user?.id);
+  const loadingPlan = billing.busy;
   const [error, setError] = useState<string | null>(null);
-  const [paidPlan, setPaidPlan] = useState<string | null>(null);
-  // Locks every plan button synchronously so a double click can't start two checkouts.
-  const checkoutBusy = useRef(false);
+  const [current, setCurrent] = useState<{ userId: string; plan: string | null } | null>(null);
+  const paidPlan = current && current.userId === user?.id ? current.plan : null;
 
   useEffect(() => {
+    setError(null);
+    setCurrent(null);
     if (!user) {
-      setPaidPlan(null);
       return;
     }
     let cancelled = false;
     api
       .get<SubscriptionStatusResponse>('/billing/subscription-status')
       .then((res) => {
-        if (!cancelled) setPaidPlan(activePaidPlan(res));
+        if (!cancelled) setCurrent({ userId: user.id, plan: activePaidPlan(res) });
       })
       .catch(() => {
         // Unknown status: the buttons stay, and handleSubscribe rechecks the
@@ -177,7 +169,7 @@ export default function PricingPage() {
   }, []);
 
   const handleSubscribe = async (plan: Plan) => {
-    if (authLoading || checkoutBusy.current) return;
+    if (authLoading || loadingPlan) return;
     setError(null);
 
     if (plan.monthlyPrice === 0) {
@@ -188,6 +180,11 @@ export default function PricingPage() {
     if (!user) {
       router.push(`/login?redirect=${encodeURIComponent('/pricing')}`);
       return;
+    }
+
+    // A management button must never turn into a purchase if the account changes.
+    if (paidPlan) {
+      return billing.navigate(plan.name, () => api.post<PortalSessionResponse>('/billing/create-portal-session'));
     }
 
     if (!backendPlans?.stripe_configured) {
@@ -202,26 +199,17 @@ export default function PricingPage() {
       ? backendPlan?.stripe_price_annual
       : backendPlan?.stripe_price_monthly;
 
-    if (!backendPlan || !priceId) {
+    const shownPrice = isYearly ? plan.yearlyPrice : plan.monthlyPrice;
+    const configuredPrice = isYearly ? backendPlan?.price_annual : backendPlan?.price_monthly;
+    if (!backendPlan || !priceId || shownPrice !== configuredPrice) {
       setError('This plan is not available right now. Please contact support.');
       return;
     }
 
-    try {
-      checkoutBusy.current = true;
-      setLoadingPlan(plan.name);
-      const res = await subscriptionCheckout(api, priceId);
-      window.location.href = res.url;
-    } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : 'Something went wrong starting checkout. Please try again.';
-      setError(message);
-      setLoadingPlan(null);
-      checkoutBusy.current = false;
-    }
+    await billing.navigate(plan.name, () => subscriptionCheckout(api, priceId));
   };
+
+  const storageError = error || (billing.error?.action !== 'plugins' ? billing.error?.message : null);
 
   return (
     <div className="bg-canvas text-ink">
@@ -359,12 +347,12 @@ export default function PricingPage() {
               );
             })}
           </div>
-          {error && (
+          {storageError && (
             <p
               role="alert"
               className="mx-auto mt-8 max-w-xl text-center text-sm text-danger"
             >
-              {error}
+              {storageError}
             </p>
           )}
           {paidPlan && (
@@ -383,7 +371,7 @@ export default function PricingPage() {
         </div>
       </section>
 
-      {storeOpen && <AllPluginsPlan yearly={isYearly} />}
+      {storeOpen && <AllPluginsPlan key={user?.id} yearly={isYearly} billing={billing} />}
 
       {/* Included features */}
       <section>
@@ -448,32 +436,31 @@ function Check() {
   );
 }
 
-/**
- * All Plugins: every Cadencea plugin, Mini and Complex, for one monthly price (founder decision
- * 2026-10-20). Separate from the storage plans. Checkout comes with the payment step (launch plan
- * S5); until then the button says when it opens.
- */
-// Follows the page's Monthly/Yearly switch above the storage plans.
-function AllPluginsPlan({ yearly }: { yearly: boolean }) {
+function AllPluginsPlan({ yearly, billing }: {
+  yearly: boolean;
+  billing: ReturnType<typeof useBillingNavigation>;
+}) {
   const router = useRouter();
   const { user, loading } = useAuth();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const plugins = useEntitlements();
+  const subscribed = plugins.status === 'ready' && Boolean(allPluginsSubscription(plugins.licenses));
+  const checking = loading || Boolean(user && plugins.status === 'loading');
+  const busy = billing.busy === 'plugins';
+  const message = billing.error?.action === 'plugins' ? billing.error.message : null;
 
   const subscribe = async () => {
     if (!user) {
       router.push(`/login?redirect=${encodeURIComponent('/pricing#all-plugins')}`);
       return;
     }
-    setBusy(true);
-    setMessage(null);
-    const result = await startAllPluginsCheckout(yearly ? 'year' : 'month');
-    if (result.status === 'redirect') {
-      window.location.assign(result.url);
+    if (plugins.status === 'error') {
+      plugins.reload();
       return;
     }
-    setBusy(false);
-    setMessage(result.message);
+    if (subscribed) {
+      return billing.navigate('plugins', () => api.post<PortalSessionResponse>('/billing/create-portal-session'));
+    }
+    return billing.navigate('plugins', () => startAllPluginsCheckout(yearly ? 'year' : 'month'));
   };
 
   return (
@@ -504,12 +491,20 @@ function AllPluginsPlan({ yearly }: { yearly: boolean }) {
           <button
             type="button"
             onClick={subscribe}
-            disabled={loading || busy}
+            disabled={checking || Boolean(billing.busy)}
             aria-busy={busy}
             className="mt-auto inline-flex h-11 items-center justify-center rounded-sm bg-accent text-sm font-semibold tracking-wide text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {busy ? 'Redirecting…' : 'Get All Plugins'}
+            {busy ? 'Redirecting…' : checking ? 'Checking your subscription…'
+              : subscribed ? 'Manage All Plugins'
+              : plugins.status === 'error' ? 'Retry subscription check' : 'Get All Plugins'}
           </button>
+          {plugins.status === 'error' && (
+            <p role="alert" className="mt-3 text-sm text-ink-muted">
+              We couldn’t check your subscription. You can also manage it in{' '}
+              <a className="underline" href="/account/subscription">account billing</a>.
+            </p>
+          )}
           {message && (
             <p role="alert" className="mt-3 text-center text-sm text-ink-muted">
               {message}

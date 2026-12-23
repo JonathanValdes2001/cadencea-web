@@ -4,6 +4,10 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import { allPluginsSubscription, canManageBilling, formatInvoiceAmount } from '@/lib/billing';
+import { useBillingNavigation } from '@/lib/useBillingNavigation';
+import { activePaidPlan } from '@/lib/subscription-checkout.mjs';
+import { useEntitlements } from '@/components/plugins/useEntitlements';
 import {
   api,
   ApiError,
@@ -15,32 +19,28 @@ import {
 
 const PLAN_COPY: Record<
   string,
-  { name: string; tagline: string; priceMonthly: string }
+  { name: string; tagline: string }
 > = {
   free: {
     name: 'Free',
     tagline: '5 GB cloud storage',
-    priceMonthly: '€0',
   },
   basic: {
     name: 'Basic',
     tagline: '50 GB cloud storage',
-    priceMonthly: '€4.99',
   },
   standard: {
     name: 'Standard',
     tagline: '250 GB cloud storage · Priority email support',
-    priceMonthly: '€14.99',
   },
   pro: {
     name: 'Pro',
     tagline: '500 GB cloud storage · Priority email support',
-    priceMonthly: '€24.99',
   },
 };
 
 function formatDate(value: string | null): string {
-  if (!value) return '—';
+  if (!value || !Number.isFinite(Date.parse(value))) return '—';
   try {
     return new Date(value).toLocaleDateString('en-US', {
       year: 'numeric',
@@ -65,17 +65,6 @@ function formatInvoiceDate(value: number | null): string {
   }
 }
 
-function formatCurrency(amountMinor: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: (currency || 'usd').toUpperCase(),
-    }).format((amountMinor || 0) / 100);
-  } catch {
-    return `${((amountMinor || 0) / 100).toFixed(2)} ${currency.toUpperCase()}`;
-  }
-}
-
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -90,23 +79,36 @@ function formatBytes(bytes: number): string {
 export default function Subscription() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace(`/login?redirect=${encodeURIComponent('/account/subscription')}`);
+    }
+  }, [user, authLoading, router]);
+
+  // Keep private information tied to one signed-in account, including errors and invoices.
+  if (authLoading || !user) return <LoadingSubscription />;
+  return <AccountBilling key={user.id} userId={user.id} />;
+}
+
+function LoadingSubscription() {
+  return (
+    <div className="flex min-h-[60vh] items-center justify-center bg-canvas text-sm text-ink-muted">
+      Loading subscription…
+    </div>
+  );
+}
+
+function AccountBilling({ userId }: { userId: string }) {
+  const portal = useBillingNavigation(userId);
+  const plugins = useEntitlements();
   const [status, setStatus] = useState<SubscriptionStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [portalLoading, setPortalLoading] = useState(false);
   const [invoices, setInvoices] = useState<InvoiceSummary[] | null>(null);
   const [invoicesLoading, setInvoicesLoading] = useState(false);
   const [invoicesError, setInvoicesError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (authLoading) return;
-    if (!user) {
-      router.replace(
-        `/login?redirect=${encodeURIComponent('/account/subscription')}`
-      );
-      return;
-    }
-
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -151,33 +153,13 @@ export default function Subscription() {
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading, router]);
+  }, []);
 
-  const openPortal = async () => {
-    setError(null);
-    try {
-      setPortalLoading(true);
-      const res = await api.post<PortalSessionResponse>(
-        '/billing/create-portal-session'
-      );
-      window.location.href = res.url;
-    } catch (err) {
-      setPortalLoading(false);
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Could not open the billing portal. Please try again.'
-      );
-    }
-  };
+  const openPortal = () => portal.navigate('portal', () =>
+    api.post<PortalSessionResponse>('/billing/create-portal-session')
+  );
 
-  if (authLoading || loading) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center bg-canvas text-sm text-ink-muted">
-        Loading subscription…
-      </div>
-    );
-  }
+  if (loading) return <LoadingSubscription />;
 
   if (!status) {
     return (
@@ -188,13 +170,15 @@ export default function Subscription() {
   }
 
 
-  const planKey = (status.plan || 'free').toLowerCase();
+  const planKey = activePaidPlan(status) ?? 'free';
   const copy = PLAN_COPY[planKey] || {
     name: planKey.charAt(0).toUpperCase() + planKey.slice(1),
     tagline: '',
-    priceMonthly: '',
   };
   const isPaid = planKey !== 'free';
+  const bundle = plugins.status === 'ready' ? allPluginsSubscription(plugins.licenses) : null;
+  const canManage = canManageBilling(status, Boolean(bundle));
+  const storageState = status.status.split(' ')[0].replaceAll('_', ' ');
   const usedBytes = status.storage_used_bytes || 0;
   const quotaBytes = status.storage_quota_bytes || 0;
   const usagePct =
@@ -208,19 +192,19 @@ export default function Subscription() {
             Account
           </p>
           <h1 className="mt-3 text-4xl font-bold tracking-tight md:text-5xl">
-            Subscription.
+            Subscriptions and billing
           </h1>
           <p className="mt-4 max-w-xl text-base text-ink-muted">
-            Manage your recurring subscriptions and billing.
+            Cloud storage and All Plugins are separate subscriptions.
           </p>
         </header>
 
-        {error && (
+        {portal.error && (
           <p
             role="alert"
             className="mb-6 rounded-sm border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700"
           >
-            {error}
+            {portal.error.message}
           </p>
         )}
 
@@ -228,7 +212,7 @@ export default function Subscription() {
           <section className="rounded-md border border-line bg-canvas">
             <header className="border-b border-line px-6 py-4">
               <h2 className="text-sm font-semibold uppercase tracking-widest text-ink">
-                Current plan
+                Cloud storage
               </h2>
             </header>
             <div className="px-6 py-6">
@@ -243,30 +227,22 @@ export default function Subscription() {
                     </p>
                   )}
                   <p className="mt-2 text-xs font-semibold uppercase tracking-widest text-ink-subtle">
-                    Status: {status.status}
+                    {isPaid ? storageState : 'Free storage'}
                   </p>
                 </div>
-                {copy.priceMonthly && (
-                  <div className="text-left md:text-right">
-                    <p className="text-3xl font-bold tracking-tight text-ink">
-                      {copy.priceMonthly}
-                    </p>
-                    <p className="mt-1 text-xs font-medium uppercase tracking-widest text-ink-subtle">
-                      per month
-                    </p>
-                  </div>
-                )}
               </div>
 
               <dl className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2">
-                <div>
-                  <dt className="text-xs font-semibold uppercase tracking-widest text-ink-subtle">
-                    {isPaid ? 'Next billing date' : 'Plan renews'}
-                  </dt>
-                  <dd className="mt-1 text-sm font-medium text-ink">
-                    {isPaid ? formatDate(status.current_period_end) : '—'}
-                  </dd>
-                </div>
+                {isPaid && status.current_period_end && (
+                  <div>
+                    <dt className="text-xs font-semibold uppercase tracking-widest text-ink-subtle">
+                      Current period ends
+                    </dt>
+                    <dd className="mt-1 text-sm font-medium text-ink">
+                      {formatDate(status.current_period_end)}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-xs font-semibold uppercase tracking-widest text-ink-subtle">
                     Storage
@@ -300,26 +276,49 @@ export default function Subscription() {
                     Upgrade plan
                   </Link>
                 )}
-                {isPaid && (
-                  <button
-                    type="button"
-                    onClick={openPortal}
-                    disabled={portalLoading}
-                    aria-busy={portalLoading}
-                    className="inline-flex h-10 items-center rounded-sm border border-ink px-6 text-sm font-semibold tracking-wide text-ink hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {portalLoading ? 'Opening portal…' : 'Cancel plan'}
-                  </button>
-                )}
               </div>
-
-              {isPaid && (
-                <p className="mt-6 text-xs text-ink-subtle">
-                  Cancellation, payment methods, and invoices are handled
-                  securely through the Stripe customer portal.
-                </p>
-              )}
             </div>
+          </section>
+
+          <section className="rounded-md border border-line bg-canvas p-6">
+            <h2 className="text-sm font-semibold uppercase tracking-widest text-ink">Billing portal</h2>
+            {bundle && (
+              <p className="mt-4 text-sm text-ink">
+                All Plugins{bundle.state ? ` · ${bundle.state.replaceAll('_', ' ')}` : ''}
+                {bundle.periodEnd && (
+                  <> · {bundle.ending ? 'Scheduled to end' : 'Current period ends'} {formatDate(bundle.periodEnd)}</>
+                )}
+              </p>
+            )}
+            {plugins.status === 'error' && (
+              <p className="mt-3 text-sm text-ink-muted">
+                Could not verify All Plugins.{' '}
+                <button type="button" className="underline" onClick={plugins.reload}>Try again</button>
+              </p>
+            )}
+            {canManage ? (
+              <>
+                <p className="my-4 text-sm text-ink-muted">
+                  Check renewal details, update your payment method or cancel a subscription in Stripe.
+                </p>
+                <button
+                  type="button"
+                  onClick={openPortal}
+                  disabled={Boolean(portal.busy)}
+                  aria-busy={Boolean(portal.busy)}
+                  className="inline-flex h-10 items-center justify-center rounded-sm border border-ink px-6 text-sm font-semibold tracking-wide text-ink hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {portal.busy ? 'Opening portal…' : 'Manage billing and subscriptions'}
+                </button>
+              </>
+            ) : (
+              <p className="mt-4 text-sm text-ink-muted">
+                {plugins.status === 'loading' ? 'Checking billing details…' : (
+                  <>No billing portal is available. If you have a subscription,{' '}
+                    <a href="mailto:support@cadencea.app" className="underline">contact support</a>.</>
+                )}
+              </p>
+            )}
           </section>
 
           <section className="rounded-md border border-line bg-canvas">
@@ -361,7 +360,7 @@ export default function Subscription() {
                         </div>
                         <div className="flex items-center gap-4">
                           <p className="text-sm font-semibold text-ink">
-                            {formatCurrency(amount, inv.currency)}
+                            {formatInvoiceAmount(amount, inv.currency)}
                           </p>
                           {inv.hosted_invoice_url && (
                             <a

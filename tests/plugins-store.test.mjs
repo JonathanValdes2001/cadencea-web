@@ -212,8 +212,9 @@ test('startCheckout is the single payment hook and sends no prices', async () =>
   assert.match(client, /body: \{ productIds \}/)
   // Only the cart page calls it.
   const cart = await read('components/plugins/CartView.tsx')
-  assert.match(cart, /await startCheckout\(cart\.items\)/)
-  assert.match(cart, /Checkout opens at launch/)
+  assert.match(cart, /billing\.navigate\('cart', \(\) => startCheckout\(cart\.items\)\)/)
+  assert.match(cart, /Checkout is unavailable for this cart/)
+  assert.match(cart, /entitlements\.status !== 'ready'/)
 })
 
 /* Product ids and Vault deep links ---------------------------------------- */

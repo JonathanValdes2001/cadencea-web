@@ -4,22 +4,25 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, type SubscriptionStatusResponse } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth-context';
+import { activeStoragePlan } from '@/lib/billing';
 
 /**
  * Stripe Checkout success landing page.
  *
- * Stripe redirects here after a completed payment. We poll
- * /billing/subscription-status a few times because the webhook that upgrades
- * the user's plan runs asynchronously and may lag the redirect.
+ * A return URL doesn't verify payment. Report only the signed-in account's
+ * storage plan and give the webhook time to update it.
  */
 export default function BillingSuccessPage() {
   const { user, loading: authLoading } = useAuth();
+  if (authLoading || !user) return <p className="p-8 text-center">Checking your account…</p>;
+  return <CheckoutReturn key={user.id} />;
+}
+
+function CheckoutReturn() {
   const [status, setStatus] = useState<SubscriptionStatusResponse | null>(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    if (authLoading || !user) return;
-
     let cancelled = false;
     let attempts = 0;
     const MAX_ATTEMPTS = 5;
@@ -33,7 +36,7 @@ export default function BillingSuccessPage() {
           );
           if (cancelled) return;
           setStatus(res);
-          if (res.plan && res.plan !== 'free') {
+          if (activeStoragePlan(res)) {
             setChecking(false);
             return;
           }
@@ -49,32 +52,26 @@ export default function BillingSuccessPage() {
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading]);
+  }, []);
 
-  const planName = status?.plan
-    ? status.plan.charAt(0).toUpperCase() + status.plan.slice(1)
-    : null;
+  const plan = activeStoragePlan(status);
+  const planName = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : null;
 
   return (
     <div className="bg-canvas text-ink">
       <div className="mx-auto flex min-h-[70vh] max-w-2xl flex-col items-center justify-center px-6 py-24 text-center lg:px-8">
         <p className="text-xs font-semibold uppercase tracking-widest text-ink-subtle">
-          Payment confirmed
+          Storage subscription
         </p>
         <h1 className="mt-3 text-4xl font-bold tracking-tight md:text-5xl">
-          Welcome to Cadencea{planName && planName !== 'Free' ? ` ${planName}` : ''}.
+          {checking ? 'Checking your plan…' : planName
+            ? `Your current plan is ${planName}.`
+            : 'We couldn’t confirm an active paid plan yet.'}
         </h1>
         <p className="mt-6 max-w-xl text-base leading-relaxed text-ink-muted">
-          Thank you for subscribing. Your new plan is being activated. This
-          usually takes just a few seconds. A receipt will arrive in your
-          inbox shortly.
+          Changes can take a few minutes to appear. Check your invoices or contact support
+          before trying another payment.
         </p>
-
-        {checking && (
-          <p className="mt-6 text-sm text-ink-subtle">
-            Activating your plan…
-          </p>
-        )}
 
         <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
           <Link

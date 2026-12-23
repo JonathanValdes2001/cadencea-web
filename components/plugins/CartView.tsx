@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
 import Button from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
 import { Trash } from '@/components/ui/Icons';
 import { useAuth } from '@/lib/auth-context';
+import { useBillingNavigation } from '@/lib/useBillingNavigation';
 import { loginRedirectPath } from '@/lib/auth-route-policy.mjs';
 import { activeLicenseFor } from '@/lib/plugins/access-client';
 import { formatPrice, priceLabel, type ListedProduct, type VaultChannel } from '@/lib/plugins/catalog';
@@ -17,7 +18,7 @@ import InAccountPanel from './InAccountPanel';
 import PluginShot from './PluginShot';
 import { useEntitlements } from './useEntitlements';
 
-export const CHECKOUT_CLOSED = 'Checkout opens at launch';
+export const CHECKOUT_CLOSED = 'Checkout is unavailable for this cart';
 
 /**
  * The plugin cart: items, remove, subtotal and the checkout button. Checkout is
@@ -37,29 +38,16 @@ export default function CartView({
   const cart = useCart();
   const { user, loading: authLoading } = useAuth();
   const entitlements = useEntitlements();
-  const [checkingOut, setCheckingOut] = useState(false);
-  const [checkoutMessage, setCheckoutMessage] = useState('');
+  const billing = useBillingNavigation(user?.id);
+  const checkingOut = Boolean(billing.busy);
+  const checkoutMessage = billing.error?.message;
 
   const totals = cartTotals(cart.items, products);
   const byId = new Map(products.map((product) => [product.id, product]));
   const owned = cart.items.filter((item) => activeLicenseFor(entitlements.licenses, item.productId));
   const block = checkoutBlock(cart.items, products, { apiReachable });
 
-  const checkout = async () => {
-    setCheckingOut(true);
-    setCheckoutMessage('');
-    try {
-      const result = await startCheckout(cart.items);
-      if (result.status === 'redirect') {
-        window.location.assign(result.url);
-        return;
-      }
-      setCheckoutMessage(result.message);
-    } catch {
-      setCheckoutMessage('Checkout couldn’t start. Please try again.');
-    }
-    setCheckingOut(false);
-  };
+  const checkout = () => billing.navigate('cart', () => startCheckout(cart.items));
 
   let action: React.ReactNode;
   if (block !== null || totals.unknown.length) {
@@ -71,6 +59,15 @@ export default function CartView({
         <p className="mt-3 text-sm text-ink-muted">{CHECKOUT_CLOSED}. Your cart is saved on this device.</p>
       </>
     );
+  } else if (user && entitlements.status === 'error') {
+    action = (
+      <>
+        <Button size="lg" fullWidth onClick={entitlements.reload}>Retry license check</Button>
+        <p className="mt-3 text-sm text-ink-muted">We couldn’t check which plugins you have.</p>
+      </>
+    );
+  } else if (user && entitlements.status !== 'ready') {
+    action = <Button size="lg" fullWidth loading>Checking your licenses…</Button>;
   } else if (owned.length) {
     action = (
       <>
@@ -198,7 +195,7 @@ export default function CartView({
                 </div>
               </dl>
               <p className="mt-3 text-xs leading-relaxed text-ink-muted">
-                VAT included where it applies. The final price is confirmed at checkout.
+                Check the final price and currency at checkout before paying.
               </p>
               <div className="mt-6">{action}</div>
               {checkoutMessage && (

@@ -12,7 +12,9 @@
  * item is purchasable according to the API (lib/plugins/cart-state.ts `checkoutBlock`).
  */
 
-import { AccessApiError, createAllPluginsCheckout, createPluginCheckout } from './access-client';
+import { AccessApiError, createAllPluginsCheckout, createPluginCheckout, getEntitlements } from './access-client';
+import { api, type PortalSessionResponse } from '../api-client';
+import { allPluginsDestination } from '../billing';
 import type { CartItem } from './cart-state';
 
 export type CheckoutResult =
@@ -42,9 +44,10 @@ export async function startCheckout(items: readonly CartItem[]): Promise<Checkou
 
 /** The All Plugins subscription, billed monthly or yearly: the same flow, from the pricing page. */
 export async function startAllPluginsCheckout(interval: 'month' | 'year'): Promise<CheckoutResult> {
-  try {
-    return { status: 'redirect', url: await createAllPluginsCheckout(interval) };
-  } catch (error) {
-    return failed(error);
-  }
+  const url = await allPluginsDestination(interval, {
+    licenses: async () => (await getEntitlements()).licenses,
+    checkout: createAllPluginsCheckout,
+    portal: async () => (await api.post<PortalSessionResponse>('/billing/create-portal-session')).url,
+  });
+  return { status: 'redirect', url };
 }
