@@ -54,13 +54,13 @@ export default function ExportDownloadPage() {
         <h1 className="mt-3 text-2xl font-semibold text-ink">Download your Cadencea data</h1>
         {invalid ? (
           <p className="mt-4 text-sm text-rose-400">
-            This one-time export link is invalid, incomplete, expired, or already used.
+            This export link is invalid, incomplete or expired.
           </p>
         ) : capability ? (
           <>
             <p className="mt-4 text-sm text-ink-muted">
-              The download code has been removed from the address bar. It will be sent once
-              in the protected request body and cannot be reused after a successful claim.
+              Open the list of zip files in your export. If a download stops working,
+              open the link in your email again.
             </p>
             <form ref={formRef} action={capability.action} method="post">
               <input type="hidden" name="export_code" value={capability.exportCode} />
@@ -70,7 +70,7 @@ export default function ExportDownloadPage() {
                 disabled={submitted}
                 className="mt-6 inline-flex h-10 items-center rounded-sm bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
               >
-                {submitted ? 'Starting download…' : 'Download export'}
+                {submitted ? 'Opening…' : 'Show my downloads'}
               </button>
             </form>
           </>

@@ -398,7 +398,7 @@ function ExportDataRow() {
         <div>
           <p className="text-sm font-semibold text-ink">Export my data</p>
           <p className="mt-1 text-sm text-ink-muted">
-            Download a zip of every file in your cloud vault.
+            Download every file in your Cadencea cloud.
           </p>
         </div>
         <Chevron />
@@ -450,9 +450,9 @@ function ExportModal({ onClose }: { onClose: () => void }) {
       <div className="w-full max-w-md rounded-md border border-line bg-canvas p-6 text-ink">
         <h3 className="text-lg font-semibold">Export your data</h3>
         <p className="mt-2 text-sm text-ink-muted">
-          We&apos;ll build a zip of every file in your cloud vault and email
-          you a download link when it&apos;s ready. The link expires in 24
-          hours.
+          We&apos;ll put every file in your Cadencea cloud into zip files and
+          email you a link when they&apos;re ready. A large library comes as
+          several zips and can take hours. You can close this window meanwhile.
         </p>
         {!job && (
           <>
@@ -488,21 +488,21 @@ function ExportModal({ onClose }: { onClose: () => void }) {
               <p className="text-ink-muted">Queued. Starting shortly…</p>
             )}
             {job.status === 'running' && (
-              <p className="text-ink-muted">Building your zip…</p>
+              <p className="text-ink-muted">
+                Building your export…
+                {job.bytes ? ` ${(job.bytes / 1e9).toFixed(1)} GB so far.` : ''}
+              </p>
             )}
             {job.status === 'succeeded' && (
               <div>
                 <p className="text-emerald-300">Ready.</p>
                 <p className="mt-2 text-sm text-ink-muted">
-                  Check your email for the one-time download link. The public
-                  download page also works when the export was requested from Mobile.
+                  Check your email for the download link. You can open it more
+                  than once until it expires.
                 </p>
                 <p className="mt-2 text-xs text-ink-subtle">
-                  Link expires{' '}
-                  {job.expires_at
-                    ? new Date(job.expires_at).toLocaleString()
-                    : 'in 24 hours'}
-                  .
+                  {job.expires_at &&
+                    `Link expires ${new Date(job.expires_at).toLocaleString()}.`}
                 </p>
               </div>
             )}
@@ -637,7 +637,7 @@ function DeleteAccountModal({ onClose }: { onClose: () => void }) {
         {step === 'export' && (
           <div>
             <p className="mt-3 text-sm text-ink-muted">
-              Want to download your files first? You&apos;ll get a zip of
+              Want to download your files first? You&apos;ll get zip files of
               everything in your cloud vault.
             </p>
             <div className="mt-6 flex justify-end gap-2">
