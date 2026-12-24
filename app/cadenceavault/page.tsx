@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import AndroidIcon from '@/components/AndroidIcon';
+import IPhoneBetaButton from '@/components/IPhoneBetaButton';
 import { androidRelease } from '@/lib/cadencea-mobile-release';
 import { loadCadenceaVaultReleases } from '@/lib/cadencea-vault-releases.mjs';
 
@@ -169,6 +170,7 @@ export default async function CadenceaVault() {
                   Download for Android
                   <span className="rounded border border-[#3ddc84]/30 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide">APK</span>
                 </a>
+                <IPhoneBetaButton />
               </div>
               {macAvailable && (
                 <p className="mt-4 text-sm text-dark-muted">

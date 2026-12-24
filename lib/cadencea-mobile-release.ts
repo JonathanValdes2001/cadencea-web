@@ -8,3 +8,10 @@ export const androidRelease = Object.freeze({
   downloadUrl:
     'https://s3.eu-central-003.backblazeb2.com/cadencea-products/updates/cadencea-mobile/android/Cadencea-1.1.0-android-build4.apk',
 });
+
+// Enable the website invitation only after the current build is available to
+// external testers and its public TestFlight invitation has been verified.
+export const iosBetaRelease: { version: string; invitationUrl: string | null } = {
+  version: '1.1.0',
+  invitationUrl: null,
+};
